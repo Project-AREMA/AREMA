@@ -162,6 +162,7 @@ class Settings(BaseSettings):
     context_warning_ratio: float = Field(default=0.60, gt=0.0, lt=1.0)
     context_hard_ratio: float = Field(default=0.75, gt=0.0, lt=1.0)
     context_critical_ratio: float = Field(default=0.85, gt=0.0, lt=1.0)
+    # Currently inert: per-tool OutputPolicy.max_list_items drives list truncation.
     context_max_list_items: int = Field(default=30, ge=5, le=200)
     context_preserve_recent_tools: int = Field(default=3, ge=1, le=10)
     context_preserve_recent_model_turns: int = Field(default=4, ge=1, le=20)
@@ -169,6 +170,7 @@ class Settings(BaseSettings):
     default_turn_limit: int = Field(default=100, ge=1, le=1000)
     agent_turn_limits: dict[str, int] = Field(default_factory=dict)
 
+    # Currently inert: composition always builds a store, keyed off memory_backend.
     memory_enabled: bool = True
     memory_backend: Literal["sqlite", "memory"] = "sqlite"
     memory_path: Path = Field(

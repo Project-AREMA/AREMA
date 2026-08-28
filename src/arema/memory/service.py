@@ -215,13 +215,18 @@ class MemoryService:
         )
 
     def safe_append_event(self, scope_id: str, event: EventRecord, *, source: str) -> bool:
-        """Persist an event fail-open: return ``False`` and degrade on failure."""
+        """Persist an event fail-open: return ``False`` and degrade on failure.
+
+        ``health()`` reflects current writability, so a successful write clears a
+        prior degraded flag rather than latching it for the process lifetime.
+        """
         try:
             self.append_event(scope_id, event, source=source)
         except MemoryStoreError as exc:
             logger.warning("memory event write failed", error_type=type(exc).__name__)
             self._degraded = True
             return False
+        self._degraded = False
         return True
 
     def append_checkpoint(

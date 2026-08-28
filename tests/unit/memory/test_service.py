@@ -60,6 +60,27 @@ class _FailingStore:
         return StoreHealth(healthy=True)
 
 
+class _FlakyStore:
+    """A store that fails its first write, then delegates successfully."""
+
+    def __init__(self) -> None:
+        self._delegate = InMemoryStore()
+        self._delegate.initialize()
+        self._remaining_failures = 1
+
+    def insert_record(self, record: MemoryEnvelope) -> MemoryEnvelope:
+        if self._remaining_failures > 0:
+            self._remaining_failures -= 1
+            raise MemoryStoreError("write failed")
+        return self._delegate.insert_record(record)
+
+    def create_scope(self, scope: MemoryScope) -> MemoryScope:
+        return self._delegate.create_scope(scope)
+
+    def health(self) -> StoreHealth:
+        return StoreHealth(healthy=True)
+
+
 def build_service() -> MemoryService:
     store = InMemoryStore()
     store.initialize()
@@ -185,6 +206,18 @@ def test_safe_append_event_returns_false_and_degrades_on_failure() -> None:
     )
     assert result is False
     assert service.health().healthy is False
+
+
+def test_safe_append_event_clears_degraded_after_recovery() -> None:
+    store: MemoryStore = _FlakyStore()  # type: ignore[assignment]
+    service = MemoryService(store=store, codecs=default_core_codec_registry())
+    scope = service.create_scope(MemoryScope(scope_type="run"))
+
+    assert service.safe_append_event(scope.id, EventRecord(name="boom"), source="unit") is False
+    assert service.health().healthy is False
+
+    assert service.safe_append_event(scope.id, EventRecord(name="ok"), source="unit") is True
+    assert service.health().healthy is True
 
 
 def test_append_event_raises_strictly_on_failure() -> None:

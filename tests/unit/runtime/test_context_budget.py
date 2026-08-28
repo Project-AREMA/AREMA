@@ -11,6 +11,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai.types import Content, FunctionCall, FunctionResponse, Part
 
 from arema.core.config import Settings
+from arema.memory.models import CheckpointRecord
 from arema.runtime.context.budget import (
     CHECKPOINT_STATE_KEY,
     ContextPressure,
@@ -20,6 +21,8 @@ from arema.runtime.context.budget import (
     enforce_context_budget,
     estimate_tokens,
 )
+from arema.runtime.services import make_checkpoint_recorder
+from arema.runtime.sessions import SessionKeys
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -52,6 +55,19 @@ def _settings(**overrides: object) -> Settings:
 
 
 _LONG_TEXT = "A" * 600
+
+
+class _RecordingCheckpointSink:
+    """Capture ``append_checkpoint`` calls for the writer->reader regression."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, CheckpointRecord]] = []
+
+    def append_checkpoint(
+        self, scope_id: str, checkpoint: CheckpointRecord, *, source: str
+    ) -> None:
+        del source
+        self.calls.append((scope_id, checkpoint))
 
 
 # ---------------------------------------------------------------------------
@@ -445,3 +461,40 @@ class TestEnforceContextBudget:
             result = await enforce_context_budget(callback_context, llm_request)
 
         assert isinstance(result, LlmResponse)
+
+    async def test_budget_checkpoint_reaches_the_after_agent_recorder(self) -> None:
+        """Regression: the key budget writes is the key the recorder reads.
+
+        Before the fix the writer used ``context_budget:checkpoint`` while the
+        recorder read ``SessionKeys.CONTEXT_CHECKPOINT``, so no budget checkpoint
+        was ever persisted.
+        """
+        settings = _settings(context_budget_tokens=10_000)
+        contents = [
+            _make_content(
+                [
+                    _make_func_response_part(
+                        {"result": "[Compacted] search completed. done."}, name="search"
+                    )
+                ]
+            )
+        ]
+        llm_request = SimpleNamespace(contents=contents)
+        state: dict[str, object] = {SessionKeys.MEMORY_SCOPE_ID: "scope-1"}
+        callback_context = SimpleNamespace(state=state)
+
+        with (
+            mock.patch("arema.runtime.context.budget.get_settings", return_value=settings),
+            mock.patch("arema.runtime.context.budget.estimate_tokens", return_value=9_500),
+        ):
+            await enforce_context_budget(callback_context, llm_request)
+
+        sink = _RecordingCheckpointSink()
+        make_checkpoint_recorder(sink)(callback_context)
+
+        assert len(sink.calls) == 1
+        scope_id, checkpoint = sink.calls[0]
+        assert scope_id == "scope-1"
+        assert isinstance(checkpoint, CheckpointRecord)
+        assert checkpoint.state["tokens"] == 9_500
+        assert checkpoint.state["budget"] == 10_000

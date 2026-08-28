@@ -77,6 +77,11 @@ During Tasks 1–12 these files live under `tests_arema/`; Task 13 renames that 
 
 - [ ] **Step 1: Verify the execution worktree and create the recovery tag**
 
+> Note: the `pre-arema-domain-reset-2026-07-21` tag lives in the private
+> development history and is **not present in the public mirror** (published
+> history is squashed from `Initial Commit`), so `git tag -l` here is empty by
+> design. The steps below reflect the original private-repo execution.
+
 Run:
 
 ```bash
