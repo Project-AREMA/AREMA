@@ -28,6 +28,7 @@ from google.genai import types as genai_types
 
 from arema.core.config import Settings, get_settings
 from arema.core.logging import get_logger
+from arema.runtime.sessions import SessionKeys
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -51,8 +52,10 @@ _TRUNCATION_SUFFIX = "\n\n[... truncated by context budget ...]"
 _TEXT_TRUNCATE_MIN_LENGTH = 500
 _TEXT_TRUNCATE_PREFIX_CHARS = 200
 
-# Session-state key under which a hard-limit checkpoint is recorded.
-CHECKPOINT_STATE_KEY = "context_budget:checkpoint"
+# Session-state key under which a hard-limit checkpoint is recorded. Must be the
+# canonical key the after-agent recorder reads, or the checkpoint is never
+# persisted (see runtime/services.py:make_checkpoint_recorder).
+CHECKPOINT_STATE_KEY = SessionKeys.CONTEXT_CHECKPOINT
 
 
 class ContextPressure(StrEnum):
