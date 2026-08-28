@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from google.adk.agents import BaseAgent, LlmAgent, LoopAgent, ParallelAgent, SequentialAgent
 from google.adk.events import Event, EventActions
+from google.adk.tools.base_toolset import BaseToolset
 from google.genai.types import Content, Part
 from pydantic import ValidationError
 
@@ -31,7 +32,7 @@ from arema.core.model_factory import get_agent_model
 from arema.prompts.loader import load_prompt
 from arema.registry.descriptors import AfterAgentCallback as DescriptorAfterAgentCallback
 from arema.registry.descriptors import ContextMode
-from arema.registry.errors import InvalidCapabilityDescriptorError
+from arema.registry.errors import InvalidCapabilityDescriptorError, InvalidToolDescriptorError
 from arema.registry.mcp import build_mcp_toolset
 from arema.runtime.callbacks.chain import CallbackChain, build_callback_chain, compose_after_tool
 from arema.runtime.services import make_checkpoint_recorder
@@ -403,11 +404,26 @@ def build_loop_agent(context: AgentBuildContext) -> LoopAgent:
 def _resolve_tool(descriptor: ToolDescriptor, tool_context: ToolBuildContext) -> ToolLike:
     """Return a concrete tool for one descriptor, building it lazily if deferred."""
     if descriptor.tool is not None:
-        return descriptor.tool
-    if descriptor.factory is not None:
-        return descriptor.factory(tool_context)
-    # Catalog validation guarantees exactly one of tool/factory; defensive only.
-    raise ValueError(f"tool '{descriptor.id}' has neither a concrete tool nor a factory")
+        tool = descriptor.tool
+    elif descriptor.factory is not None:
+        tool = descriptor.factory(tool_context)
+    else:
+        # Catalog validation guarantees exactly one of tool/factory; defensive only.
+        raise ValueError(f"tool '{descriptor.id}' has neither a concrete tool nor a factory")
+
+    # The compactor binds an OutputPolicy by runtime tool name and the metrics
+    # callback records a ToolEvent under it, while the catalog keys both by
+    # descriptor id. A divergence is silent -- the default policy applies and the
+    # event is recorded under the wrong id -- so reject it here, the one point
+    # where both are known. A toolset supplies many names, so it has none to match.
+    if not isinstance(tool, BaseToolset):
+        name = getattr(tool, "name", None) or getattr(tool, "__name__", None)
+        if isinstance(name, str) and name != descriptor.id:
+            raise InvalidToolDescriptorError(
+                f"tool descriptor '{descriptor.id}' resolves to a tool named '{name}'; "
+                "a ToolDescriptor id must equal its runtime tool name"
+            )
+    return tool
 
 
 def _build_agent(

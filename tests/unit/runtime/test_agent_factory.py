@@ -18,11 +18,13 @@ from google.adk.agents import BaseAgent, LlmAgent, LoopAgent, ParallelAgent, Seq
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.sessions import InMemorySessionService
 
-from arema.registry.descriptors import AgentDescriptor, AgentKind, RuntimeProfile
-from arema.registry.errors import InvalidCapabilityDescriptorError
+from arema.registry.descriptors import AgentDescriptor, AgentKind, RuntimeProfile, ToolDescriptor
+from arema.registry.errors import InvalidCapabilityDescriptorError, InvalidToolDescriptorError
 from arema.runtime.agent_factory import (
     AgentBuildContext,
     EscalationDecision,
+    ToolBuildContext,
+    _resolve_tool,
     build_escalation_gate,
     build_loop_agent,
     build_parallel_agent,
@@ -847,3 +849,70 @@ def test_compose_agents_uses_only_descriptor_callbacks_without_memory_recording(
     )
 
     assert built["llm"].after_agent_callback == [normalize]
+
+
+# ---------------------------------------------------------------------------
+# _resolve_tool: descriptor id must equal the runtime tool name
+# ---------------------------------------------------------------------------
+
+
+def _tool_ctx() -> ToolBuildContext:
+    """A build context for tools that never read it."""
+    from arema.core.config import Settings
+    from arema.runtime.services import RuntimeServices
+
+    return ToolBuildContext(
+        settings=Settings(_env_file=None, llm_provider="ollama"),
+        services=RuntimeServices.default(),
+        catalog=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+
+
+def test_resolve_tool_accepts_a_matching_id_and_name() -> None:
+    def clock_now() -> str:
+        return "now"
+
+    descriptor = ToolDescriptor(id="clock_now", description="Return UTC time.", tool=clock_now)
+    assert _resolve_tool(descriptor, _tool_ctx()) is clock_now
+
+
+def test_resolve_tool_rejects_an_id_that_differs_from_the_tool_name() -> None:
+    """A mismatch would silently unbind the OutputPolicy and misattribute events."""
+
+    def clock_now() -> str:
+        return "now"
+
+    descriptor = ToolDescriptor(id="current_time", description="Return UTC time.", tool=clock_now)
+    with pytest.raises(InvalidToolDescriptorError, match="clock_now"):
+        _resolve_tool(descriptor, _tool_ctx())
+
+
+def test_resolve_tool_rejects_a_factory_built_name_mismatch() -> None:
+    """Deferred tools are the common case, and only resolve at build time."""
+
+    def clock_now() -> str:
+        return "now"
+
+    descriptor = ToolDescriptor(
+        id="current_time",
+        description="Return UTC time.",
+        factory=lambda _ctx: clock_now,
+    )
+    with pytest.raises(InvalidToolDescriptorError, match="current_time"):
+        _resolve_tool(descriptor, _tool_ctx())
+
+
+def test_resolve_tool_exempts_a_toolset_which_supplies_many_names() -> None:
+    from google.adk.tools.base_toolset import BaseToolset
+
+    class _Toolset(BaseToolset):
+        async def get_tools(self, readonly_context: object = None) -> list[object]:
+            del readonly_context
+            return []
+
+        async def close(self) -> None:
+            return None
+
+    toolset = _Toolset()
+    descriptor = ToolDescriptor(id="many_tools", description="A toolset.", tool=toolset)
+    assert _resolve_tool(descriptor, _tool_ctx()) is toolset

@@ -36,8 +36,9 @@ Config reference: `.env.example`.
 - **Never** `isinstance(state, dict)` on ADK `CallbackContext.state` /
   `ToolContext.state` — it is a custom proxy, not a dict. Duck-type on `.get`
   (see `src/arema/runtime/services.py:_state_value`).
-- A `ToolDescriptor.id` **must equal** the tool function's `__name__`, or its
-  `OutputPolicy` will not bind at compose time.
+- A `ToolDescriptor.id` **must equal** the tool function's `__name__`. Compose
+  time rejects a mismatch (`InvalidToolDescriptorError`), which would otherwise
+  silently unbind the `OutputPolicy` and record tool events under the wrong id.
 - Tool callbacks needing `RuntimeServices`/sandbox use a
   `ToolDescriptor(factory=…)` that closes over `ToolBuildContext`; a tool taking
   `tool_context: ToolContext` must import `ToolContext` at runtime
